@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import com.luqman.luckysaver.App
 import com.luqman.luckysaver.core.IgLinkParser
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtPlaylistParser
 import com.luqman.luckysaver.core.MediaItem
 import com.luqman.luckysaver.core.ResolveException
 import com.luqman.luckysaver.data.Settings
@@ -126,7 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sends YouTube links to the YouTube sheet; true when it did. */
     private fun handOffYouTube(text: String): Boolean {
-        if (YtLinkParser.parse(text) == null) return false
+        if (YtLinkParser.parse(text) == null && YtPlaylistParser.parse(text) == null) return false
         _sheetOpen.value = false
         _input.value = ""
         _state.value = ResolveState.Idle

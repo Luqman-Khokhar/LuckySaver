@@ -406,6 +406,10 @@ fun AppShell(
         onSelect = youtube::select,
         onDownload = youtube::download,
         onDismiss = youtube::closeSheet,
+        onTogglePlaylistItem = youtube::togglePlaylistItem,
+        onSelectAllPlaylist = youtube::selectAllPlaylist,
+        onPlaylistAudio = youtube::setPlaylistAudio,
+        onDownloadPlaylist = youtube::downloadPlaylist,
     )
     if (addOpen) AddAccountSheet(
         adding = adding,

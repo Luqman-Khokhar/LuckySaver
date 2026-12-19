@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.luqman.luckysaver.App
 import com.luqman.luckysaver.core.ResolveException
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtPlaylistParser
+import com.luqman.luckysaver.youtube.YtPlaylist
 import com.luqman.luckysaver.youtube.YtDownloadWorker
 import com.luqman.luckysaver.youtube.YtFormat
 import com.luqman.luckysaver.youtube.YtVideo
@@ -17,6 +19,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface YtLookupState {
+    /** A playlist read, with the videos ticked for saving. */
+    data class PlaylistReady(
+        val playlist: YtPlaylist,
+        val selected: Set<String>,
+        val audioOnly: Boolean,
+        val savedVideo: Set<String>,
+        val savedAudio: Set<String>,
+    ) : YtLookupState {
+        val saved: Set<String> get() = if (audioOnly) savedAudio else savedVideo
+    }
+
     data object Idle : YtLookupState
     data object Loading : YtLookupState
     data class Error(val message: String) : YtLookupState
@@ -65,13 +78,18 @@ class YouTubeViewModel(application: Application) : AndroidViewModel(application)
     fun onInput(text: String) {
         val pasted = text.length - _input.value.length >= PASTE_MIN_CHARS
         _input.value = text
-        if (pasted && YtLinkParser.parse(text) != null) lookup()
+        if (pasted && (YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null)) lookup()
         else if (_state.value !is YtLookupState.Loading) _state.value = YtLookupState.Idle
     }
 
     fun lookup() {
+        val listId = YtPlaylistParser.parse(_input.value)
+        if (listId != null && YtLinkParser.parse(_input.value) == null) {
+            lookupPlaylist(listId)
+            return
+        }
         val link = YtLinkParser.parse(_input.value) ?: run {
-            _state.value = YtLookupState.Error("That isn't a YouTube video, Short or YouTube Music link")
+            _state.value = YtLookupState.Error("That isn't a YouTube video, Short, playlist or YouTube Music link")
             return
         }
         lookupJob?.cancel()
@@ -91,6 +109,63 @@ class YouTubeViewModel(application: Application) : AndroidViewModel(application)
                 YtLookupState.Error(e.message ?: e.javaClass.simpleName)
             }
         }
+    }
+
+    private fun lookupPlaylist(listId: String) {
+        lookupJob?.cancel()
+        _state.value = YtLookupState.Loading
+        lookupJob = viewModelScope.launch {
+            _state.value = try {
+                val playlist = app.youtube.playlist(listId)
+                val ids = playlist.entries.map { it.link.videoId }
+                val present = app.db.downloads().presentKeys(
+                    ids.map { YtDownloadWorker.keyFor(it, false) } + ids.map { YtDownloadWorker.keyFor(it, true) },
+                ).toSet()
+                val savedVideo = ids.filter { YtDownloadWorker.keyFor(it, false) in present }.toSet()
+                val savedAudio = ids.filter { YtDownloadWorker.keyFor(it, true) in present }.toSet()
+                YtLookupState.PlaylistReady(
+                    playlist, selected = ids.toSet() - savedVideo, audioOnly = false,
+                    savedVideo = savedVideo, savedAudio = savedAudio,
+                )
+            } catch (e: ResolveException) {
+                YtLookupState.Error(e.message ?: "Couldn't read that playlist")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                YtLookupState.Error(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun togglePlaylistItem(videoId: String) = _state.update { s ->
+        if (s !is YtLookupState.PlaylistReady) s
+        else s.copy(selected = if (videoId in s.selected) s.selected - videoId else s.selected + videoId)
+    }
+
+    /** All on ticks every video not already saved in the chosen form; off clears the lot. */
+    fun selectAllPlaylist(all: Boolean) = _state.update { s ->
+        if (s !is YtLookupState.PlaylistReady) s
+        else s.copy(selected = if (all) s.playlist.entries.map { it.link.videoId }.toSet() - s.saved else emptySet())
+    }
+
+    /** Switching between video and audio resets the ticks, since what counts as saved differs. */
+    fun setPlaylistAudio(audioOnly: Boolean) = _state.update { s ->
+        if (s !is YtLookupState.PlaylistReady || s.audioOnly == audioOnly) s
+        else {
+            val saved = if (audioOnly) s.savedAudio else s.savedVideo
+            s.copy(audioOnly = audioOnly, selected = s.playlist.entries.map { it.link.videoId }.toSet() - saved)
+        }
+    }
+
+    fun downloadPlaylist() {
+        val s = _state.value as? YtLookupState.PlaylistReady ?: return
+        val picked = s.playlist.entries.filter { it.link.videoId in s.selected }
+        if (picked.isEmpty()) return
+        val queued = YtDownloadWorker.enqueuePlaylist(
+            getApplication(), s.playlist.id, picked, s.audioOnly, app.settings.current.ytMaxHeight,
+        )
+        _message.value = "Queued " + queued + (if (queued == 1) " video" else " videos") + " from " + s.playlist.title + ", one at a time"
+        closeSheet()
     }
 
     fun select(format: YtFormat) = _state.update { s ->

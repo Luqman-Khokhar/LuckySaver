@@ -2,7 +2,9 @@ package com.luqman.luckysaver.youtube
 
 import com.luqman.luckysaver.core.FailureKind
 import com.luqman.luckysaver.core.ResolveException
+import com.luqman.luckysaver.core.YtKind
 import com.luqman.luckysaver.core.YtLink
+import com.luqman.luckysaver.core.YtLinkParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -24,6 +26,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
@@ -63,6 +66,24 @@ data class YtVideo(
     val formats: List<YtFormat>,
 )
 
+/** One video in a playlist. */
+data class YtPlaylistEntry(
+    val link: YtLink,
+    val title: String,
+    val channel: String,
+    val durationSec: Long,
+    val thumbnailUrl: String,
+)
+
+data class YtPlaylist(
+    val id: String,
+    val title: String,
+    val channel: String,
+    val entries: List<YtPlaylistEntry>,
+    /** True when the playlist has more videos than were read. */
+    val truncated: Boolean,
+)
+
 /**
  * YouTube through NewPipeExtractor. Stream URLs are tied to the player that produced them and run
  * out within hours, so the download worker resolves again right before fetching rather than
@@ -86,6 +107,48 @@ class YtExtractor(http: OkHttpClient) {
             )
         }
         info
+    }
+
+    /** The playlist's videos, read at most [MAX_PLAYLIST_ENTRIES]. Live streams and unreadable entries are left out. */
+    suspend fun playlist(listId: String): YtPlaylist = withContext(Dispatchers.IO) {
+        val url = "https://www.youtube.com/playlist?list=$listId"
+        try {
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, url)
+            val items = info.relatedItems.toMutableList()
+            var next = info.nextPage
+            while (next != null && items.size < MAX_PLAYLIST_ENTRIES) {
+                val page = PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next)
+                items += page.items
+                next = page.nextPage
+            }
+            val entries = items.asSequence()
+                .filter { it.streamType != StreamType.LIVE_STREAM && it.streamType != StreamType.AUDIO_LIVE_STREAM }
+                .mapNotNull { item ->
+                    val link = YtLinkParser.parse(item.url) ?: return@mapNotNull null
+                    YtPlaylistEntry(
+                        link = if (item.isShortFormContent) link.copy(kind = YtKind.SHORT) else link,
+                        title = item.name.orEmpty().ifBlank { link.videoId },
+                        channel = item.uploaderName.orEmpty().removeSuffix(" - Topic"),
+                        durationSec = item.duration,
+                        thumbnailUrl = thumbnailUrl(link.videoId),
+                    )
+                }
+                .distinctBy { it.link.videoId }
+                .take(MAX_PLAYLIST_ENTRIES)
+                .toList()
+            if (entries.isEmpty()) throw ResolveException(
+                "That playlist has no videos LuckySaver can save.", FailureKind.NOT_FOUND,
+            )
+            YtPlaylist(
+                id = listId,
+                title = info.name.orEmpty().ifBlank { "Playlist" },
+                channel = info.uploaderName.orEmpty(),
+                entries = entries,
+                truncated = next != null || info.streamCount > entries.size,
+            )
+        } catch (e: Exception) {
+            throw describe(e)
+        }
     }
 
     suspend fun lookup(link: YtLink): YtVideo {
@@ -196,6 +259,7 @@ class YtExtractor(http: OkHttpClient) {
     }
 
     companion object {
+        const val MAX_PLAYLIST_ENTRIES = 200
         private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
         /** "1080p60" and "720p" both carry the height first; Shorts report it the same way. */

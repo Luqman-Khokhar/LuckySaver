@@ -50,6 +50,16 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private val app get() = applicationContext as App
 
     override suspend fun doWork(): Result {
+        val result = download()
+        // A playlist runs as one chain, and WorkManager cancels everything behind a failed link.
+        // One private or removed video must not take the rest of the playlist with it; the failure
+        // notification has already told the user which one it was.
+        return if (result is Result.Failure && inputData.getBoolean(K_CHAINED, false)) {
+            Result.success(result.outputData)
+        } else result
+    }
+
+    private suspend fun download(): Result {
         val videoId = inputData.getString(K_ID) ?: return Result.failure()
         val kind = runCatching { YtKind.valueOf(inputData.getString(K_KIND).orEmpty()) }.getOrDefault(YtKind.VIDEO)
         val audioOnly = inputData.getBoolean(K_AUDIO, false)
@@ -238,6 +248,7 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
         private const val K_AUDIO = "yt_audio"
         private const val K_HEIGHT = "yt_height"
         private const val K_TITLE = "yt_title"
+        private const val K_CHAINED = "yt_chained"
         private const val CHUNK = 10L * 1024 * 1024
 
         /** Video and audio of the same video are separate saves, so both can be kept. */
@@ -253,17 +264,11 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
             return if (audioOnly) "$clean.m4a" else "$clean ${height}p.mp4"
         }
 
-        /** Queues a save; returns the work id to watch. The same video queued twice runs once. */
-        fun enqueue(
-            context: Context,
-            link: YtLink,
-            audioOnly: Boolean,
-            maxHeight: Int,
-            title: String? = null,
-        ): UUID {
+        private fun request(
+            context: Context, link: YtLink, audioOnly: Boolean, maxHeight: Int, title: String?, chained: Boolean,
+        ): androidx.work.OneTimeWorkRequest {
             val settings = (context.applicationContext as App).settings.current
-            val key = keyFor(link.videoId, audioOnly)
-            val request = OneTimeWorkRequestBuilder<YtDownloadWorker>()
+            return OneTimeWorkRequestBuilder<YtDownloadWorker>()
                 .setInputData(
                     workDataOf(
                         K_ID to link.videoId,
@@ -271,6 +276,7 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         K_AUDIO to audioOnly,
                         K_HEIGHT to maxHeight,
                         K_TITLE to title,
+                        K_CHAINED to chained,
                     )
                 )
                 .setConstraints(
@@ -281,10 +287,39 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                 .addTag(DownloadWorker.TAG)
-                .addTag("key:$key")
+                .addTag("key:${keyFor(link.videoId, audioOnly)}")
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("dl-$key", ExistingWorkPolicy.KEEP, request)
+        }
+
+        /** Queues a save; returns the work id to watch. The same video queued twice runs once. */
+        fun enqueue(
+            context: Context,
+            link: YtLink,
+            audioOnly: Boolean,
+            maxHeight: Int,
+            title: String? = null,
+        ): UUID {
+            val request = request(context, link, audioOnly, maxHeight, title, chained = false)
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork("dl-${keyFor(link.videoId, audioOnly)}", ExistingWorkPolicy.KEEP, request)
             return request.id
+        }
+
+        /**
+         * Queues a playlist as one chain, so its videos download one after another rather than
+         * dozens of multi-hundred-MB fetches at once (which is also what draws YouTube's bot check).
+         * Queueing the same playlist again while it is still running does nothing.
+         */
+        fun enqueuePlaylist(
+            context: Context, listId: String, entries: List<YtPlaylistEntry>, audioOnly: Boolean, maxHeight: Int,
+        ): Int {
+            if (entries.isEmpty()) return 0
+            val requests = entries.map { request(context, it.link, audioOnly, maxHeight, it.title, chained = true) }
+            var chain = WorkManager.getInstance(context)
+                .beginUniqueWork("yt-playlist-$listId", ExistingWorkPolicy.KEEP, requests.first())
+            requests.drop(1).forEach { chain = chain.then(it) }
+            chain.enqueue()
+            return requests.size
         }
 
         /** What a link saves when nobody is asked: audio for YouTube Music (if set), else video at the set cap. */

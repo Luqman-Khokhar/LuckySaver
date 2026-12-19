@@ -60,14 +60,18 @@ class RemoteConfig(private val context: Context, private val http: OkHttpClient)
     private fun parse(json: JSONObject): IgEndpoints {
         val fallback = IgEndpoints()
         fun str(key: String, default: String) = json.optString(key).takeIf { it.isNotBlank() } ?: default
+        // Paths are appended to the Instagram origin. One that doesn't start with a single "/"
+        // (say "@other.host/x") would change the host the session cookie is sent to.
+        fun path(key: String, default: String) =
+            str(key, default).takeIf { it.startsWith("/") && !it.startsWith("//") } ?: default
         return IgEndpoints(
             appId = str("appId", fallback.appId),
             userAgent = str("userAgent", fallback.userAgent),
-            mediaInfo = str("mediaInfo", fallback.mediaInfo),
-            userInfo = str("userInfo", fallback.userInfo),
-            userSearch = str("userSearch", fallback.userSearch),
-            reels = str("reels", fallback.reels),
-            embed = str("embed", fallback.embed),
+            mediaInfo = path("mediaInfo", fallback.mediaInfo),
+            userInfo = path("userInfo", fallback.userInfo),
+            userSearch = path("userSearch", fallback.userSearch),
+            reels = path("reels", fallback.reels),
+            embed = path("embed", fallback.embed),
             minRequestIntervalMs = json.optLong("minRequestIntervalMs", fallback.minRequestIntervalMs)
                 .coerceAtLeast(500),
         )

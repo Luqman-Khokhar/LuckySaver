@@ -10,6 +10,16 @@ import android.content.Context
  * account. State is persisted: a cooldown has to outlive the process, or restarting the app
  * becomes a way to hammer straight through it.
  */
+/** "1h 5m", "4m 3s", "12s". */
+fun formatWait(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1000
+    return when {
+        seconds >= 3600 -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
+        seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds}s"
+    }
+}
+
 class RateLimiter(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("rate_limit", Context.MODE_PRIVATE)
@@ -40,14 +50,7 @@ class RateLimiter(context: Context) {
         prefs.edit().putInt(KEY_STRIKES, 0).putLong(KEY_UNTIL, 0).apply()
     }
 
-    fun describeRemaining(): String {
-        val seconds = remainingMs / 1000
-        return when {
-            seconds >= 3600 -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
-            seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
-            else -> "${seconds}s"
-        }
-    }
+    fun describeRemaining(): String = formatWait(remainingMs)
 
     private companion object {
         const val KEY_UNTIL = "until"

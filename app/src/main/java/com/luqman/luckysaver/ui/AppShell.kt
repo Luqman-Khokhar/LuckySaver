@@ -107,6 +107,7 @@ fun AppShell(
     val input by main.input.collectAsStateWithLifecycle()
     val resolveState by main.state.collectAsStateWithLifecycle()
     val cooldown by main.cooldown.collectAsStateWithLifecycle()
+    val connectionTest by main.connectionTest.collectAsStateWithLifecycle()
     val bubbleOn by main.bubbleOn.collectAsStateWithLifecycle()
 
     val libraryState by library.library.collectAsStateWithLifecycle()
@@ -371,6 +372,11 @@ fun AppShell(
                                     onFixBattery = onFixBattery,
                                     onLogin = onLogin,
                                     onLogout = main::logout,
+                                    sessionExpired = sessionExpired,
+                                    cooldown = cooldown,
+                                    configFetchedAt = main.configFetchedAt,
+                                    connectionTest = connectionTest,
+                                    onTestConnection = main::testConnection,
                                 )
                             }
                         }

@@ -151,7 +151,7 @@ class ApiResolver(
                     Log.w(TAG, "login wall on $path: HTTP ${resp.code} ${body.take(200)}")
                     // A 401/403 can mean the endpoint or headers were rejected, not that the
                     // session died. Ask an endpoint that only needs a live session before deciding.
-                    if (sessionStillValid()) throw ResolveException(
+                    if (sessionStillValid() != false) throw ResolveException(
                         "Instagram rejected this request (HTTP ${resp.code}: ${serverMessage(body)}). " +
                             "You are still logged in; the endpoint may have changed.",
                         FailureKind.UNREADABLE,
@@ -167,7 +167,7 @@ class ApiResolver(
                 )
                 !body.trimStart().startsWith("{") -> {
                     Log.w(TAG, "non-JSON reply on $path: HTTP ${resp.code} ${body.take(200)}")
-                    if (sessionStillValid()) throw ResolveException(
+                    if (sessionStillValid() != false) throw ResolveException(
                         "Instagram sent a page instead of data for this request (endpoint may have moved)",
                         FailureKind.UNREADABLE,
                     )
@@ -185,16 +185,28 @@ class ApiResolver(
         runCatching { JSONObject(body).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: body.take(80)
 
-    /** True only when Instagram itself still answers an authenticated account call. */
-    private fun sessionStillValid(): Boolean = runCatching {
+    /**
+     * Asks an endpoint that only needs a live session. true = session alive, false = Instagram
+     * definitely rejected it, null = could not tell (offline, timeout, soft block, 5xx). Callers
+     * must only declare the session dead on false, or a network blip signs the user out.
+     */
+    private fun sessionStillValid(): Boolean? = try {
         val req = Request.Builder().url(IgSession.IG_ORIGIN + "/api/v1/accounts/current_user/?edit=true").apply {
             session.headers(endpoints().appId, endpoints().userAgent).forEach { (k, v) -> header(k, v) }
         }.build()
         http.newCall(req).execute().use { r ->
             val b = r.body?.string().orEmpty()
-            r.isSuccessful && b.trimStart().startsWith("{") && b.contains("\"user\"")
+            val json = b.trimStart().startsWith("{")
+            when {
+                r.isSuccessful && json && b.contains("\"user\"") -> true
+                r.code == 401 || r.code == 403 || b.contains("login_required") || b.contains("checkpoint_required") -> false
+                r.isSuccessful && !json -> false
+                else -> null
+            }
         }
-    }.getOrDefault(false)
+    } catch (e: IOException) {
+        null
+    }
 
     private companion object {
         const val TAG = "LuckySaverApi"

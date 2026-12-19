@@ -14,6 +14,7 @@ import com.luqman.luckysaver.data.Settings
 import com.luqman.luckysaver.download.DownloadNotifications
 import com.luqman.luckysaver.download.DownloadWorker
 import com.luqman.luckysaver.overlay.BubbleService
+import com.luqman.luckysaver.resolve.SessionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Outcome of the Settings > Connection test. */
+sealed interface ConnectionTest {
+    data object Idle : ConnectionTest
+    data object Checking : ConnectionTest
+    data class Done(val message: String) : ConnectionTest
+}
 
 sealed interface ResolveState {
     data object Idle : ResolveState
@@ -61,6 +69,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _cooldown = MutableStateFlow<String?>(null)
     val cooldown: StateFlow<String?> = _cooldown.asStateFlow()
+
+    private val _connectionTest = MutableStateFlow<ConnectionTest>(ConnectionTest.Idle)
+    val connectionTest: StateFlow<ConnectionTest> = _connectionTest.asStateFlow()
+
+    /** Epoch millis the endpoint config last came from the repo; 0 while built-in values are in use. */
+    val configFetchedAt: Long get() = app.remoteConfig.fetchedAt
+
+    /** One request to Instagram that answers "is it my session, the rate limit, or the network?". */
+    fun testConnection() {
+        if (_connectionTest.value is ConnectionTest.Checking) return
+        _connectionTest.value = ConnectionTest.Checking
+        viewModelScope.launch {
+            _connectionTest.value = ConnectionTest.Done(
+                try {
+                    when (app.resolver.checkSession()) {
+                        SessionState.ALIVE -> {
+                            app.session.markValid()
+                            DownloadNotifications.clearSessionExpired(getApplication())
+                            "Instagram accepts this session."
+                        }
+                        SessionState.REJECTED -> {
+                            if (app.session.hasCookies) {
+                                app.session.markExpired()
+                                "Instagram signed this device out. Log in again."
+                            } else "Not logged in."
+                        }
+                        SessionState.UNKNOWN ->
+                            "No answer either way: offline, or Instagram is slowing requests down. Your login is untouched. Try again later."
+                    }
+                } catch (e: ResolveException) {
+                    e.message ?: "Couldn't run the check."
+                }
+            )
+            refreshLogin()
+        }
+    }
 
     private val _clipboardLink = MutableStateFlow<String?>(null)
     val clipboardLink: StateFlow<String?> = _clipboardLink.asStateFlow()

@@ -1,6 +1,7 @@
 package com.luqman.luckysaver.ui
 
 import android.os.Build
+import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,11 @@ fun SettingsScreen(
     onFixBattery: () -> Unit,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
+    sessionExpired: Boolean,
+    cooldown: String?,
+    configFetchedAt: Long,
+    connectionTest: ConnectionTest,
+    onTestConnection: () -> Unit,
 ) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
@@ -91,6 +97,48 @@ fun SettingsScreen(
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
                     )
                 }
+            }
+
+            item { Section("Connection") }
+            item {
+                val testing = connectionTest is ConnectionTest.Checking
+                ListItem(
+                    headlineContent = { Text("Test connection") },
+                    supportingContent = {
+                        Text(
+                            when (connectionTest) {
+                                ConnectionTest.Idle ->
+                                    if (sessionExpired) "Instagram signed this device out. Log in again."
+                                    else "Sends one request to tell a dead login from a rate limit or a bad network."
+                                ConnectionTest.Checking -> "Checking…"
+                                is ConnectionTest.Done -> connectionTest.message
+                            }
+                        )
+                    },
+                    trailingContent = { TextButton(onClick = onTestConnection, enabled = !testing) { Text("Test") } },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
+                ListItem(
+                    headlineContent = { Text("Rate limit") },
+                    supportingContent = {
+                        Text(
+                            if (cooldown != null) "Instagram asked us to slow down. Requests resume in $cooldown."
+                            else "No cooldown. Requests go out normally."
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
+                ListItem(
+                    headlineContent = { Text("Endpoint settings") },
+                    supportingContent = {
+                        Text(
+                            if (configFetchedAt > 0) "Updated from the project repo " +
+                                DateUtils.getRelativeTimeSpanString(configFetchedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                            else "Using the values built into this version."
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
             }
 
             item { Section("Story watchlist") }

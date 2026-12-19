@@ -53,6 +53,9 @@ class RemoteConfig(private val context: Context, private val http: OkHttpClient)
         Unit
     }
 
+    /** When the config last came from the repo; 0 while only the built-in values are in use. */
+    val fetchedAt: Long get() = if (prefs().getString(KEY_JSON, null) == null) 0 else prefs().getLong(KEY_FETCHED_AT, 0)
+
     private fun read(): IgEndpoints = runCatching {
         prefs().getString(KEY_JSON, null)?.let { parse(JSONObject(it)) }
     }.getOrNull() ?: IgEndpoints()

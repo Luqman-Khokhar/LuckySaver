@@ -151,7 +151,7 @@ class ApiResolver(
                     Log.w(TAG, "login wall on $path: HTTP ${resp.code} ${body.take(200)}")
                     // A 401/403 can mean the endpoint or headers were rejected, not that the
                     // session died. Ask an endpoint that only needs a live session before deciding.
-                    if (sessionStillValid() != false) throw ResolveException(
+                    if (probeSession() != SessionState.REJECTED) throw ResolveException(
                         "Instagram rejected this request (HTTP ${resp.code}: ${serverMessage(body)}). " +
                             "You are still logged in; the endpoint may have changed.",
                         FailureKind.UNREADABLE,
@@ -167,7 +167,7 @@ class ApiResolver(
                 )
                 !body.trimStart().startsWith("{") -> {
                     Log.w(TAG, "non-JSON reply on $path: HTTP ${resp.code} ${body.take(200)}")
-                    if (sessionStillValid() != false) throw ResolveException(
+                    if (probeSession() != SessionState.REJECTED) throw ResolveException(
                         "Instagram sent a page instead of data for this request (endpoint may have moved)",
                         FailureKind.UNREADABLE,
                     )
@@ -186,27 +186,20 @@ class ApiResolver(
             ?: body.take(80)
 
     /**
-     * Asks an endpoint that only needs a live session. true = session alive, false = Instagram
-     * definitely rejected it, null = could not tell (offline, timeout, soft block, 5xx). Callers
-     * must only declare the session dead on false, or a network blip signs the user out.
+     * Asks an endpoint that only needs a live session. Callers must only declare the session
+     * dead on [SessionState.REJECTED], or a network blip signs the user out.
      */
-    private fun sessionStillValid(): Boolean? = try {
+    private fun probeSession(): SessionState = try {
         val req = Request.Builder().url(IgSession.IG_ORIGIN + "/api/v1/accounts/current_user/?edit=true").apply {
             session.headers(endpoints().appId, endpoints().userAgent).forEach { (k, v) -> header(k, v) }
         }.build()
-        http.newCall(req).execute().use { r ->
-            val b = r.body?.string().orEmpty()
-            val json = b.trimStart().startsWith("{")
-            when {
-                r.isSuccessful && json && b.contains("\"user\"") -> true
-                r.code == 401 || r.code == 403 || b.contains("login_required") || b.contains("checkpoint_required") -> false
-                r.isSuccessful && !json -> false
-                else -> null
-            }
-        }
+        http.newCall(req).execute().use { r -> SessionProbe.classify(r.code, r.body?.string().orEmpty()) }
     } catch (e: IOException) {
-        null
+        SessionState.UNKNOWN
     }
+
+    /** The probe for the Connection panel, off the main thread. */
+    suspend fun checkSession(): SessionState = withContext(Dispatchers.IO) { probeSession() }
 
     private companion object {
         const val TAG = "LuckySaverApi"
@@ -315,6 +308,14 @@ class ResolverChain(
             if (e.kind == FailureKind.SESSION_EXPIRED) onSessionExpired()
             throw e
         }
+    }
+
+    /** User-initiated check for the Connection panel: one request, same throttle and cooldown as the rest. */
+    suspend fun checkSession(): SessionState = mutex.withLock {
+        val resolver = api ?: return@withLock SessionState.REJECTED
+        guardCooldown()
+        throttle()
+        resolver.checkSession()
     }
 
     suspend fun lookupUser(username: String): LookedUpUser = mutex.withLock {

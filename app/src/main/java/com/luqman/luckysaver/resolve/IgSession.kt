@@ -58,6 +58,11 @@ class IgSession(context: Context) {
         put("Referer", "$IG_ORIGIN/")
         put("Origin", IG_ORIGIN)
         put("Accept", "*/*")
+        put("Accept-Language", "en-US,en;q=0.9")
+        put("X-IG-WWW-Claim", "0")
+        put("Sec-Fetch-Site", "same-origin")
+        put("Sec-Fetch-Mode", "cors")
+        put("Sec-Fetch-Dest", "empty")
         cookie("csrftoken")?.let { put("X-CSRFToken", it) }
         cookieString()?.let { put("Cookie", it) }
     }

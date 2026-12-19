@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -146,9 +147,17 @@ class ApiResolver(
                         retryAfterMs = suggested,
                     )
                 }
-                loginWall -> throw ResolveException(
-                    "Instagram signed this device out", FailureKind.SESSION_EXPIRED,
-                )
+                loginWall -> {
+                    Log.w(TAG, "login wall on $path: HTTP ${resp.code} ${body.take(200)}")
+                    // A 401/403 can mean the endpoint or headers were rejected, not that the
+                    // session died. Ask an endpoint that only needs a live session before deciding.
+                    if (sessionStillValid()) throw ResolveException(
+                        "Instagram rejected this request (HTTP ${resp.code}: ${serverMessage(body)}). " +
+                            "You are still logged in; the endpoint may have changed.",
+                        FailureKind.UNREADABLE,
+                    )
+                    throw ResolveException("Instagram signed this device out", FailureKind.SESSION_EXPIRED)
+                }
                 resp.code == 404 -> throw ResolveException(
                     "That post no longer exists, or the account is private to you",
                     FailureKind.NOT_FOUND,
@@ -156,13 +165,39 @@ class ApiResolver(
                 !resp.isSuccessful -> throw ResolveException(
                     "Instagram returned HTTP ${resp.code}", FailureKind.UNKNOWN,
                 )
-                !body.trimStart().startsWith("{") -> throw ResolveException(
-                    "Instagram sent a page instead of data, which usually means the session is stale",
-                    FailureKind.SESSION_EXPIRED,
-                )
+                !body.trimStart().startsWith("{") -> {
+                    Log.w(TAG, "non-JSON reply on $path: HTTP ${resp.code} ${body.take(200)}")
+                    if (sessionStillValid()) throw ResolveException(
+                        "Instagram sent a page instead of data for this request (endpoint may have moved)",
+                        FailureKind.UNREADABLE,
+                    )
+                    throw ResolveException(
+                        "Instagram sent a page instead of data, which usually means the session is stale",
+                        FailureKind.SESSION_EXPIRED,
+                    )
+                }
             }
             JSONObject(body)
         }
+    }
+
+    private fun serverMessage(body: String): String =
+        runCatching { JSONObject(body).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: body.take(80)
+
+    /** True only when Instagram itself still answers an authenticated account call. */
+    private fun sessionStillValid(): Boolean = runCatching {
+        val req = Request.Builder().url(IgSession.IG_ORIGIN + "/api/v1/accounts/current_user/?edit=true").apply {
+            session.headers(endpoints().appId, endpoints().userAgent).forEach { (k, v) -> header(k, v) }
+        }.build()
+        http.newCall(req).execute().use { r ->
+            val b = r.body?.string().orEmpty()
+            r.isSuccessful && b.trimStart().startsWith("{") && b.contains("\"user\"")
+        }
+    }.getOrDefault(false)
+
+    private companion object {
+        const val TAG = "LuckySaverApi"
     }
 }
 

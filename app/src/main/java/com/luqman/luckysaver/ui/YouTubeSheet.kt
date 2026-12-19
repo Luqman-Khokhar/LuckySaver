@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtPlaylistParser
 import com.luqman.luckysaver.youtube.YtDownloadWorker
 import com.luqman.luckysaver.youtube.YtFormat
 
@@ -71,6 +74,10 @@ fun YouTubeSheet(
     onSelect: (YtFormat) -> Unit,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
+    onTogglePlaylistItem: (String) -> Unit,
+    onSelectAllPlaylist: (Boolean) -> Unit,
+    onPlaylistAudio: (Boolean) -> Unit,
+    onDownloadPlaylist: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -86,12 +93,12 @@ fun YouTubeSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Download from YouTube", style = MaterialTheme.typography.headlineSmall)
-            val valid = YtLinkParser.parse(input.trim()) != null
+            val valid = YtLinkParser.parse(input.trim()) != null || YtPlaylistParser.parse(input.trim()) != null
             TextField(
                 value = input,
                 onValueChange = onInput,
                 label = { Text("YouTube link") },
-                placeholder = { Text("Video, Short or YouTube Music link") },
+                placeholder = { Text("Video, Short, playlist or YouTube Music link") },
                 singleLine = true,
                 isError = state is YtLookupState.Error,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -108,7 +115,7 @@ fun YouTubeSheet(
                     }
                 },
                 supportingText = if (input.isNotBlank() && !valid) {
-                    { Text("That doesn't look like a YouTube video link") }
+                    { Text("That doesn't look like a YouTube video or playlist link") }
                 } else null,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -142,6 +149,9 @@ fun YouTubeSheet(
                         OutlinedButton(onClick = onLookup, enabled = valid) { Text("Try again") }
                     }
                     is YtLookupState.Ready -> ReadyVideo(s, onSelect, onDownload)
+                    is YtLookupState.PlaylistReady -> ReadyPlaylist(
+                        s, onTogglePlaylistItem, onSelectAllPlaylist, onPlaylistAudio, onDownloadPlaylist,
+                    )
                 }
             }
         }
@@ -226,6 +236,103 @@ private fun ReadyVideo(s: YtLookupState.Ready, onSelect: (YtFormat) -> Unit, onD
         }
         Text(
             "Above 360p, video and sound arrive separately and are joined on the phone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ReadyPlaylist(
+    s: YtLookupState.PlaylistReady,
+    onToggle: (String) -> Unit,
+    onSelectAll: (Boolean) -> Unit,
+    onAudio: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+) {
+    val accents = LocalAccents.current
+    val entries = s.playlist.entries
+    val allTicked = s.selected.isNotEmpty() && entries.all { it.link.videoId in s.selected || it.link.videoId in s.saved }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(s.playlist.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(s.playlist.channel, "${entries.size} videos").filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (s.playlist.truncated) Text(
+                "Showing the first ${entries.size}. Save these, then paste the link again for more.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(Modifier.selectableGroup()) {
+            listOf(false to "Video", true to "Audio only (M4A)").forEach { (audio, label) ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(selected = s.audioOnly == audio, role = Role.RadioButton, onClick = { onAudio(audio) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = s.audioOnly == audio, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
+                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = allTicked, role = Role.Checkbox, onValueChange = { onSelectAll(!allTicked) }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = allTicked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+            Text("Select all not yet saved", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                "${s.selected.size} of ${entries.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp),
+            )
+        }
+        // Long playlists scroll inside their own box, so the sheet and its button stay on screen.
+        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+            entries.forEach { e ->
+                val id = e.link.videoId
+                val ticked = id in s.selected
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .toggleable(value = ticked, role = Role.Checkbox, onValueChange = { onToggle(id) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        Text(e.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(
+                                e.channel.takeIf { it.isNotBlank() },
+                                e.durationSec.takeIf { it > 0 }?.let { When.duration(it * 1000) },
+                                if (id in s.saved) "Saved before" else null,
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        val n = s.selected.size
+        Button(
+            onClick = onDownload,
+            enabled = n > 0,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = accents.youtube, contentColor = accents.onYoutube),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            val noun = if (n == 1) "video" else "videos"
+            Text(if (s.audioOnly) "Save audio of $n $noun" else "Download $n $noun")
+        }
+        Text(
+            "Saved one after another. Video uses your quality limit from Settings.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

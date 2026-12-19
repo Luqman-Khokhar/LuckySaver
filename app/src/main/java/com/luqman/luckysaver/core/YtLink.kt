@@ -42,12 +42,30 @@ object YtLinkParser {
     }
 }
 
+/**
+ * A playlist page link. Only /playlist?list=... counts: a watch link that happens to carry a list
+ * is still one video. Auto-generated mixes (RD...) never end, and Watch Later / Liked need a login.
+ */
+object YtPlaylistParser {
+    private val urlInText = Regex(
+        """https?://(?:(?:www|m|music)\.)?youtube\.com/playlist\?\S+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val listId = Regex("""[?&]list=([A-Za-z0-9_-]{13,})""")
+
+    fun parse(input: String): String? {
+        val url = urlInText.find(input.trim())?.value?.trimEnd('.', ',', ')', '"', '\'') ?: return null
+        val id = listId.find(url)?.groupValues?.get(1) ?: return null
+        return id.takeUnless { it.startsWith("RD") }
+    }
+}
+
 /** Which app a pasted or shared link belongs to, so one entry point can route it. */
 enum class LinkPlatform { INSTAGRAM, YOUTUBE }
 
 object Links {
     fun platformOf(text: String): LinkPlatform? = when {
-        YtLinkParser.parse(text) != null -> LinkPlatform.YOUTUBE
+        YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null -> LinkPlatform.YOUTUBE
         IgLinkParser.parse(text) != null -> LinkPlatform.INSTAGRAM
         else -> null
     }

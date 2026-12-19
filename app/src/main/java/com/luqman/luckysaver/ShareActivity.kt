@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 import com.luqman.luckysaver.core.IgLinkParser
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtPlaylistParser
 import com.luqman.luckysaver.core.ResolveException
 import com.luqman.luckysaver.download.DownloadNotifications
 import com.luqman.luckysaver.download.DownloadWorker
@@ -30,6 +31,11 @@ class ShareActivity : Activity() {
         val app = applicationContext as App
 
         val yt = shared?.let(YtLinkParser::parse)
+        // A playlist asks which videos to keep, so it always opens the app.
+        if (!shared.isNullOrBlank() && yt == null && YtPlaylistParser.parse(shared) != null) {
+            openAppWith(shared)
+            return
+        }
         if (shared.isNullOrBlank() || (yt == null && IgLinkParser.parse(shared) == null)) {
             Toast.makeText(this, "No Instagram or YouTube link in that share", Toast.LENGTH_SHORT).show()
             finish()

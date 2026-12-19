@@ -65,7 +65,8 @@ enum class LinkPlatform { INSTAGRAM, YOUTUBE }
 
 object Links {
     fun platformOf(text: String): LinkPlatform? = when {
-        YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null -> LinkPlatform.YOUTUBE
+        YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null ||
+            YtChannelParser.parse(text) != null -> LinkPlatform.YOUTUBE
         IgLinkParser.parse(text) != null -> LinkPlatform.INSTAGRAM
         else -> null
     }

@@ -25,6 +25,7 @@ import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
+import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
@@ -84,6 +85,8 @@ data class YtPlaylist(
     val truncated: Boolean,
 )
 
+data class YtChannel(val id: String, val name: String, val avatarUrl: String?)
+
 /**
  * YouTube through NewPipeExtractor. Stream URLs are tied to the player that produced them and run
  * out within hours, so the download worker resolves again right before fetching rather than
@@ -107,6 +110,23 @@ class YtExtractor(http: OkHttpClient) {
             )
         }
         info
+    }
+
+    /** Resolves a channel page (a @handle works too) to its permanent id, name and picture. */
+    suspend fun channel(pageUrl: String): YtChannel = withContext(Dispatchers.IO) {
+        try {
+            val info = ChannelInfo.getInfo(ServiceList.YouTube, pageUrl)
+            if (!info.id.startsWith("UC")) throw ResolveException(
+                "That isn't a channel LuckySaver can watch.", FailureKind.UNSUPPORTED_LINK,
+            )
+            YtChannel(
+                id = info.id,
+                name = info.name.orEmpty().ifBlank { "YouTube channel" },
+                avatarUrl = info.avatars.maxByOrNull { it.height }?.url,
+            )
+        } catch (e: Exception) {
+            throw describe(e)
+        }
     }
 
     /** The playlist's videos, read at most [MAX_PLAYLIST_ENTRIES]. Live streams and unreadable entries are left out. */

@@ -136,6 +136,7 @@ fun AppShell(
     val ytShelves by library.youtube.collectAsStateWithLifecycle()
     val ytInput by youtube.input.collectAsStateWithLifecycle()
     val ytState by youtube.state.collectAsStateWithLifecycle()
+    val ytChannels by youtube.channels.collectAsStateWithLifecycle()
     val ytSheetOpen by youtube.sheetOpen.collectAsStateWithLifecycle()
     val ytMessage by youtube.message.collectAsStateWithLifecycle()
     val ytHandoff by main.ytHandoff.collectAsStateWithLifecycle()
@@ -377,6 +378,8 @@ fun AppShell(
                                     configFetchedAt = main.configFetchedAt,
                                     connectionTest = connectionTest,
                                     onTestConnection = main::testConnection,
+                                    channels = ytChannels,
+                                    onStopWatching = youtube::stopWatching,
                                 )
                             }
                         }
@@ -410,6 +413,8 @@ fun AppShell(
         onSelectAllPlaylist = youtube::selectAllPlaylist,
         onPlaylistAudio = youtube::setPlaylistAudio,
         onDownloadPlaylist = youtube::downloadPlaylist,
+        onChannelAudio = youtube::setChannelAudio,
+        onWatchChannel = youtube::watchChannel,
     )
     if (addOpen) AddAccountSheet(
         adding = adding,

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 import com.luqman.luckysaver.core.IgLinkParser
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtChannelParser
 import com.luqman.luckysaver.core.YtPlaylistParser
 import com.luqman.luckysaver.core.ResolveException
 import com.luqman.luckysaver.download.DownloadNotifications
@@ -31,8 +32,10 @@ class ShareActivity : Activity() {
         val app = applicationContext as App
 
         val yt = shared?.let(YtLinkParser::parse)
-        // A playlist asks which videos to keep, so it always opens the app.
-        if (!shared.isNullOrBlank() && yt == null && YtPlaylistParser.parse(shared) != null) {
+        // A playlist asks which videos to keep and a channel how to watch it, so both open the app.
+        if (!shared.isNullOrBlank() && yt == null &&
+            (YtPlaylistParser.parse(shared) != null || YtChannelParser.parse(shared) != null)
+        ) {
             openAppWith(shared)
             return
         }

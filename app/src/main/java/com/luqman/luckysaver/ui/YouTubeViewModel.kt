@@ -7,6 +7,12 @@ import com.luqman.luckysaver.App
 import com.luqman.luckysaver.core.ResolveException
 import com.luqman.luckysaver.core.YtLinkParser
 import com.luqman.luckysaver.core.YtPlaylistParser
+import com.luqman.luckysaver.core.YtChannelParser
+import com.luqman.luckysaver.data.WatchedChannel
+import com.luqman.luckysaver.youtube.ChannelWatchWorker
+import com.luqman.luckysaver.youtube.YtChannel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import com.luqman.luckysaver.youtube.YtPlaylist
 import com.luqman.luckysaver.youtube.YtDownloadWorker
 import com.luqman.luckysaver.youtube.YtFormat
@@ -19,6 +25,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface YtLookupState {
+    /** A channel found, ready to be watched. */
+    data class ChannelReady(val channel: YtChannel, val audioOnly: Boolean, val alreadyWatching: Boolean) : YtLookupState
+
     /** A playlist read, with the videos ticked for saving. */
     data class PlaylistReady(
         val playlist: YtPlaylist,
@@ -78,7 +87,8 @@ class YouTubeViewModel(application: Application) : AndroidViewModel(application)
     fun onInput(text: String) {
         val pasted = text.length - _input.value.length >= PASTE_MIN_CHARS
         _input.value = text
-        if (pasted && (YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null)) lookup()
+        if (pasted && (YtLinkParser.parse(text) != null || YtPlaylistParser.parse(text) != null ||
+                YtChannelParser.parse(text) != null)) lookup()
         else if (_state.value !is YtLookupState.Loading) _state.value = YtLookupState.Idle
     }
 
@@ -88,8 +98,13 @@ class YouTubeViewModel(application: Application) : AndroidViewModel(application)
             lookupPlaylist(listId)
             return
         }
+        val channelUrl = YtChannelParser.parse(_input.value)
+        if (channelUrl != null && YtLinkParser.parse(_input.value) == null) {
+            lookupChannel(channelUrl)
+            return
+        }
         val link = YtLinkParser.parse(_input.value) ?: run {
-            _state.value = YtLookupState.Error("That isn't a YouTube video, Short, playlist or YouTube Music link")
+            _state.value = YtLookupState.Error("That isn't a YouTube video, Short, playlist, channel or YouTube Music link")
             return
         }
         lookupJob?.cancel()
@@ -108,6 +123,55 @@ class YouTubeViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: Exception) {
                 YtLookupState.Error(e.message ?: e.javaClass.simpleName)
             }
+        }
+    }
+
+    /** Channels being watched, for the Settings list. */
+    val channels: StateFlow<List<WatchedChannel>> = app.db.channels().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private fun lookupChannel(pageUrl: String) {
+        lookupJob?.cancel()
+        _state.value = YtLookupState.Loading
+        lookupJob = viewModelScope.launch {
+            _state.value = try {
+                val channel = app.youtube.channel(pageUrl)
+                val watching = app.db.channels().all().any { it.channelId == channel.id }
+                YtLookupState.ChannelReady(channel, audioOnly = false, alreadyWatching = watching)
+            } catch (e: ResolveException) {
+                YtLookupState.Error(e.message ?: "Couldn't read that channel")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                YtLookupState.Error(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun setChannelAudio(audioOnly: Boolean) = _state.update { s ->
+        if (s is YtLookupState.ChannelReady) s.copy(audioOnly = audioOnly) else s
+    }
+
+    fun watchChannel() {
+        val s = _state.value as? YtLookupState.ChannelReady ?: return
+        if (s.alreadyWatching) return
+        viewModelScope.launch {
+            app.db.channels().upsert(
+                WatchedChannel(
+                    channelId = s.channel.id, name = s.channel.name, avatarUrl = s.channel.avatarUrl,
+                    audioOnly = s.audioOnly, addedAt = System.currentTimeMillis(),
+                )
+            )
+            ChannelWatchWorker.sync(getApplication(), watching = true)
+            _message.value = "Watching " + s.channel.name + ". New uploads save on their own from now on."
+            closeSheet()
+        }
+    }
+
+    fun stopWatching(channelId: String) {
+        viewModelScope.launch {
+            app.db.channels().delete(channelId)
+            if (app.db.channels().count() == 0) ChannelWatchWorker.sync(getApplication(), watching = false)
         }
     }
 

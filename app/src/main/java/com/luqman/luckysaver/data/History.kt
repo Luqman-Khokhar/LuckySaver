@@ -125,10 +125,49 @@ interface WatchedAccountDao {
     suspend fun updateAvatar(userId: String, url: String)
 }
 
-@Database(entities = [DownloadEntity::class, WatchedAccount::class], version = 5, exportSchema = false)
+@Entity(tableName = "watched_channels")
+data class WatchedChannel(
+    /** YouTube's channel id (UC...): handles can change, this doesn't. */
+    @PrimaryKey val channelId: String,
+    val name: String,
+    val avatarUrl: String? = null,
+    /** Save the audio of new uploads instead of the video. */
+    val audioOnly: Boolean = false,
+    /** Only uploads published after this are saved, so adding a channel never pulls its back catalogue. */
+    val addedAt: Long,
+    val lastCheckedAt: Long = 0,
+    val savedCount: Int = 0,
+)
+
+@Dao
+interface WatchedChannelDao {
+    @Query("SELECT * FROM watched_channels ORDER BY name COLLATE NOCASE")
+    fun observeAll(): Flow<List<WatchedChannel>>
+
+    @Query("SELECT * FROM watched_channels")
+    suspend fun all(): List<WatchedChannel>
+
+    @Query("SELECT COUNT(*) FROM watched_channels")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(channel: WatchedChannel)
+
+    @Query("DELETE FROM watched_channels WHERE channelId = :id")
+    suspend fun delete(id: String)
+
+    @Query("UPDATE watched_channels SET lastCheckedAt = :at, savedCount = savedCount + :saved WHERE channelId = :id")
+    suspend fun recordCheck(id: String, at: Long, saved: Int)
+}
+
+@Database(
+    entities = [DownloadEntity::class, WatchedAccount::class, WatchedChannel::class],
+    version = 6, exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun downloads(): DownloadDao
     abstract fun watched(): WatchedAccountDao
+    abstract fun channels(): WatchedChannelDao
 
     companion object {
         /** Adds the watchlist. Download history is kept, so no destructive fallback. */
@@ -186,9 +225,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** YouTube channels the app saves new uploads from. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS watched_channels (
+                        channelId TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        avatarUrl TEXT,
+                        audioOnly INTEGER NOT NULL,
+                        addedAt INTEGER NOT NULL,
+                        lastCheckedAt INTEGER NOT NULL,
+                        savedCount INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun build(context: Context) =
             Room.databaseBuilder(context, AppDatabase::class.java, "luckysaver.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

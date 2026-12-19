@@ -2,6 +2,7 @@ package com.luqman.luckysaver.ui
 
 import android.os.Build
 import android.text.format.DateUtils
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import com.luqman.luckysaver.data.Palette
 import com.luqman.luckysaver.data.Quality
 import com.luqman.luckysaver.data.Settings
 import com.luqman.luckysaver.data.WatchInterval
+import com.luqman.luckysaver.data.WatchedChannel
 import com.luqman.luckysaver.data.YtQuality
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +70,8 @@ fun SettingsScreen(
     configFetchedAt: Long,
     connectionTest: ConnectionTest,
     onTestConnection: () -> Unit,
+    channels: List<WatchedChannel>,
+    onStopWatching: (String) -> Unit,
 ) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
@@ -224,6 +228,37 @@ fun SettingsScreen(
                     "YouTube Music links save the song as an M4A in Music/, not the video.",
                     settings.ytMusicAsAudio,
                 ) { on -> onChange { it.copy(ytMusicAsAudio = on) } }
+            }
+
+            item {
+                Text(
+                    "Watched channels",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                )
+            }
+            if (channels.isEmpty()) item {
+                ListItem(
+                    headlineContent = { Text("No channels yet") },
+                    supportingContent = { Text("Paste a channel link in the YouTube sheet to save its new uploads automatically.") },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
+            }
+            items(channels, key = { it.channelId }) { c ->
+                ListItem(
+                    headlineContent = { Text(c.name) },
+                    supportingContent = {
+                        Text(
+                            (if (c.audioOnly) "Audio" else "Video") + " · " +
+                                (if (c.lastCheckedAt > 0)
+                                    "checked " + DateUtils.getRelativeTimeSpanString(c.lastCheckedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                                else "not checked yet") +
+                                (if (c.savedCount > 0) " · " + c.savedCount + " saved" else "")
+                        )
+                    },
+                    trailingContent = { TextButton(onClick = { onStopWatching(c.channelId) }) { Text("Stop") } },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
             }
 
             item { Section("Floating button") }

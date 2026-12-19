@@ -14,6 +14,7 @@ import com.luqman.luckysaver.resolve.RateLimiter
 import com.luqman.luckysaver.resolve.RemoteConfig
 import com.luqman.luckysaver.resolve.ResolverChain
 import com.luqman.luckysaver.whatsapp.WaStatusStore
+import com.luqman.luckysaver.youtube.ChannelWatchWorker
 import com.luqman.luckysaver.youtube.YtExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,9 @@ class App : Application() {
         runCatching { CookieManager.getInstance().setAcceptCookie(true) }
         // Endpoint drift is the usual reason this app breaks; pick up any fix without a rebuild.
         scope.launch { remoteConfig.refresh() }
+        scope.launch(Dispatchers.IO) {
+            if (db.channels().count() > 0) ChannelWatchWorker.sync(this@App, watching = true)
+        }
         // Keeps the schedule matching the setting, including after an update or a reboot.
         if (settings.current.storyWatchEnabled) {
             StoryWatchWorker.schedule(this, settings.current.storyIntervalHours)

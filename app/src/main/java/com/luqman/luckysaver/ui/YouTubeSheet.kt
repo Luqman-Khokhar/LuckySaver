@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.luqman.luckysaver.core.YtLinkParser
+import com.luqman.luckysaver.core.YtChannelParser
 import com.luqman.luckysaver.core.YtPlaylistParser
 import com.luqman.luckysaver.youtube.YtDownloadWorker
 import com.luqman.luckysaver.youtube.YtFormat
@@ -78,6 +79,8 @@ fun YouTubeSheet(
     onSelectAllPlaylist: (Boolean) -> Unit,
     onPlaylistAudio: (Boolean) -> Unit,
     onDownloadPlaylist: () -> Unit,
+    onChannelAudio: (Boolean) -> Unit,
+    onWatchChannel: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -93,12 +96,13 @@ fun YouTubeSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Download from YouTube", style = MaterialTheme.typography.headlineSmall)
-            val valid = YtLinkParser.parse(input.trim()) != null || YtPlaylistParser.parse(input.trim()) != null
+            val valid = YtLinkParser.parse(input.trim()) != null || YtPlaylistParser.parse(input.trim()) != null ||
+                YtChannelParser.parse(input.trim()) != null
             TextField(
                 value = input,
                 onValueChange = onInput,
                 label = { Text("YouTube link") },
-                placeholder = { Text("Video, Short, playlist or YouTube Music link") },
+                placeholder = { Text("Video, Short, playlist, channel or YouTube Music link") },
                 singleLine = true,
                 isError = state is YtLookupState.Error,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -115,7 +119,7 @@ fun YouTubeSheet(
                     }
                 },
                 supportingText = if (input.isNotBlank() && !valid) {
-                    { Text("That doesn't look like a YouTube video or playlist link") }
+                    { Text("That doesn't look like a YouTube video, playlist or channel link") }
                 } else null,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -149,6 +153,7 @@ fun YouTubeSheet(
                         OutlinedButton(onClick = onLookup, enabled = valid) { Text("Try again") }
                     }
                     is YtLookupState.Ready -> ReadyVideo(s, onSelect, onDownload)
+                    is YtLookupState.ChannelReady -> ReadyChannel(s, onChannelAudio, onWatchChannel)
                     is YtLookupState.PlaylistReady -> ReadyPlaylist(
                         s, onTogglePlaylistItem, onSelectAllPlaylist, onPlaylistAudio, onDownloadPlaylist,
                     )
@@ -242,6 +247,53 @@ private fun ReadyVideo(s: YtLookupState.Ready, onSelect: (YtFormat) -> Unit, onD
     }
 }
 
+/** Video or audio-only, shared by the playlist and channel views. */
+@Composable
+private fun ModePicker(audioOnly: Boolean, onAudio: (Boolean) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        listOf(false to "Video", true to "Audio only (M4A)").forEach { (audio, label) ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(selected = audioOnly == audio, role = Role.RadioButton, onClick = { onAudio(audio) }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = audioOnly == audio, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadyChannel(s: YtLookupState.ChannelReady, onAudio: (Boolean) -> Unit, onWatch: () -> Unit) {
+    val accents = LocalAccents.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Avatar(s.channel.avatarUrl, s.channel.name, 48.dp)
+            Text(s.channel.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            "New uploads are saved automatically, checked about every 6 hours. Only videos published from now on; " +
+                "the back catalogue is left alone.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!s.alreadyWatching) ModePicker(s.audioOnly, onAudio)
+        Button(
+            onClick = onWatch,
+            enabled = !s.alreadyWatching,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = accents.youtube, contentColor = accents.onYoutube),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (s.alreadyWatching) "Already watching" else "Watch this channel") }
+        Text(
+            "Video uses your quality limit from Settings. Stop watching from Settings > YouTube.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun ReadyPlaylist(
     s: YtLookupState.PlaylistReady,
@@ -267,18 +319,7 @@ private fun ReadyPlaylist(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Column(Modifier.selectableGroup()) {
-            listOf(false to "Video", true to "Audio only (M4A)").forEach { (audio, label) ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(selected = s.audioOnly == audio, role = Role.RadioButton, onClick = { onAudio(audio) }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = s.audioOnly == audio, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
+        ModePicker(s.audioOnly, onAudio)
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = allTicked, role = Role.Checkbox, onValueChange = { onSelectAll(!allTicked) }),

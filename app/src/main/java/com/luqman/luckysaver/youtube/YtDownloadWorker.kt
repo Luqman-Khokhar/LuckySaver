@@ -312,11 +312,13 @@ class YtDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWo
          */
         fun enqueuePlaylist(
             context: Context, listId: String, entries: List<YtPlaylistEntry>, audioOnly: Boolean, maxHeight: Int,
+            chainName: String = "yt-playlist-$listId",
+            policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
         ): Int {
             if (entries.isEmpty()) return 0
             val requests = entries.map { request(context, it.link, audioOnly, maxHeight, it.title, chained = true) }
             var chain = WorkManager.getInstance(context)
-                .beginUniqueWork("yt-playlist-$listId", ExistingWorkPolicy.KEEP, requests.first())
+                .beginUniqueWork(chainName, policy, requests.first())
             requests.drop(1).forEach { chain = chain.then(it) }
             chain.enqueue()
             return requests.size
